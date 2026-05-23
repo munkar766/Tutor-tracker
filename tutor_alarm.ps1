@@ -1,0 +1,254 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Static KPI dashboard tutor session logger with sequential archiving.
+.DESCRIPTION
+    Manual-run session logger: logs tutor attendance to SalarySheet.xlsx,
+    updates static KPI cells, and performs state-preserving rollover on payroll clearance.
+#>
+
+$ErrorActionPreference = 'Stop'
+
+$ProjectRoot   = if ($PSScriptRoot) { $PSScriptRoot } else { 'C:\Tutor-Tracker' }
+$MasterPath    = Join-Path $ProjectRoot 'SalarySheet.xlsx'
+$ArchivePrefix = 'SalarySheet_Archive_Index_'
+
+function Show-YesNoDialog {
+    param(
+        [string]$Message,
+        [string]$Title = 'Tutor Tracker'
+    )
+    Add-Type -AssemblyName PresentationFramework
+    $result = [System.Windows.MessageBox]::Show(
+        $Message,
+        $Title,
+        [System.Windows.MessageBoxButton]::YesNo,
+        [System.Windows.MessageBoxImage]::Question
+    )
+    return ($result -eq [System.Windows.MessageBoxResult]::Yes)
+}
+
+function Release-ComObject {
+    param([object]$ComObject)
+    if ($null -ne $ComObject) {
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ComObject)
+    }
+}
+
+function Get-NextArchiveIndex {
+    $maxIndex = 0
+    $files = Get-ChildItem -Path $ProjectRoot -Filter ($ArchivePrefix + '*.xlsx') -ErrorAction SilentlyContinue
+    foreach ($file in $files) {
+        if ($file.Name -match [regex]::Escape($ArchivePrefix) + '(\d+)\.xlsx$') {
+            $idx = [int]$Matches[1]
+            if ($idx -gt $maxIndex) { $maxIndex = $idx }
+        }
+    }
+    return $maxIndex + 1
+}
+
+function Get-ColumnLastUsedRow {
+    param(
+        $Worksheet,
+        [int]$ColumnNumber,
+        [int]$StartRow = 2
+    )
+    $lastRow = $StartRow - 1
+    $row = $StartRow
+    while ($true) {
+        $value = $Worksheet.Cells.Item($row, $ColumnNumber).Text
+        if ([string]::IsNullOrWhiteSpace($value)) {
+            break
+        }
+        $lastRow = $row
+        $row++
+    }
+    return $lastRow
+}
+
+function Get-FirstEmptyRowInColumn {
+    param(
+        $Worksheet,
+        [int]$ColumnNumber,
+        [int]$StartRow = 2
+    )
+    $row = $StartRow
+    while ($true) {
+        $value = $Worksheet.Cells.Item($row, $ColumnNumber).Text
+        if ([string]::IsNullOrWhiteSpace($value)) {
+            return $row
+        }
+        $row++
+    }
+}
+
+function Get-NumericCellValue {
+    param($Worksheet, [string]$Address)
+    $Worksheet.Application.CalculateFull()
+    $raw = $Worksheet.Range($Address).Value2
+    if ($null -eq $raw -or ($raw -is [string] -and [string]::IsNullOrWhiteSpace($raw))) {
+        return 0
+    }
+    return [double]$raw
+}
+
+function Initialize-FreshWorksheet {
+    param($Worksheet)
+
+    $Worksheet.Cells.Item(1, 1).Value2 = 'Tutor coming?'
+    $Worksheet.Cells.Item(1, 2).Value2 = 'Did he come?'
+    $Worksheet.Cells.Item(1, 3).Value2 = 'Date'
+    $Worksheet.Cells.Item(1, 4).Value2 = 'Overdue Bucket'
+    $Worksheet.Cells.Item(1, 5).Value2 = 'Total Sessions:'
+    $Worksheet.Cells.Item(1, 6).Value2 = 'Total Overdue:'
+
+    $Worksheet.Range('E2').Formula = '=COUNTA(C:C)-1'
+    $Worksheet.Range('F2').Formula = '=COUNTA(D:D)-1'
+
+    $f2 = $Worksheet.Range('F2')
+    $f2.Interior.ColorIndex = 3   # bright red
+}
+
+function Get-OverflowDatesFromColumnD {
+    param($Worksheet)
+
+    $dates = [System.Collections.Generic.List[string]]::new()
+    $lastRow = Get-ColumnLastUsedRow -Worksheet $Worksheet -ColumnNumber 4 -StartRow 2
+    if ($lastRow -lt 2) {
+        return @()
+    }
+    for ($row = 2; $row -le $lastRow; $row++) {
+        $text = $Worksheet.Cells.Item($row, 4).Text
+        if (-not [string]::IsNullOrWhiteSpace($text)) {
+            $dates.Add($text.Trim())
+        }
+    }
+    return $dates.ToArray()
+}
+
+function Restore-OverflowDatesToTimeline {
+    param(
+        $Worksheet,
+        [string[]]$OverflowDates
+    )
+    if ($null -eq $OverflowDates -or $OverflowDates.Count -eq 0) {
+        return
+    }
+    $row = 2
+    foreach ($dateStr in $OverflowDates) {
+        $Worksheet.Cells.Item($row, 1).Value2 = 'Yes'
+        $Worksheet.Cells.Item($row, 2).Value2 = 'Yes'
+        $Worksheet.Cells.Item($row, 3).Value2 = $dateStr
+        $row++
+    }
+}
+
+# --- Main ---
+
+$excel = $null
+$workbook = $null
+$worksheet = $null
+
+try {
+    if (-not (Show-YesNoDialog -Message 'Did your tutor come today?')) {
+        exit 0
+    }
+
+    $today = (Get-Date).ToString('MM/dd/yyyy')
+
+    $excel = New-Object -ComObject Excel.Application
+    $excel.Visible = $false
+    $excel.DisplayAlerts = $false
+    $excel.ScreenUpdating = $false
+
+    if (Test-Path -LiteralPath $MasterPath) {
+        $workbook = $excel.Workbooks.Open($MasterPath)
+    }
+    else {
+        $workbook = $excel.Workbooks.Add()
+        $worksheet = $workbook.Worksheets.Item(1)
+        Initialize-FreshWorksheet -Worksheet $worksheet
+        $workbook.SaveAs($MasterPath)
+    }
+
+    $worksheet = $workbook.Worksheets.Item(1)
+    $targetRow = Get-FirstEmptyRowInColumn -Worksheet $worksheet -ColumnNumber 3 -StartRow 2
+
+    $worksheet.Cells.Item($targetRow, 1).Value2 = 'Yes'
+    $worksheet.Cells.Item($targetRow, 2).Value2 = 'Yes'
+    $worksheet.Cells.Item($targetRow, 3).Value2 = $today
+
+    $sessionCount = Get-NumericCellValue -Worksheet $worksheet -Address 'E2'
+
+    if ($sessionCount -gt 12) {
+        $worksheet.Cells.Item($targetRow, 4).Value2 = $today
+    }
+
+    $sessionCount = Get-NumericCellValue -Worksheet $worksheet -Address 'E2'
+
+    if ($sessionCount -lt 12) {
+        $workbook.Save()
+        exit 0
+    }
+
+    $paid = Show-YesNoDialog -Message '12 or more sessions reached! Has the tutor been paid for this cycle?'
+
+    if (-not $paid) {
+        $workbook.Save()
+        exit 0
+    }
+
+    # --- Rollover: state-preserving handover ---
+
+    # Step A: memory capture
+    $OverflowDates = Get-OverflowDatesFromColumnD -Worksheet $worksheet
+
+    # Step B: hard archive with indexing
+    $nextIndex = Get-NextArchiveIndex
+    $archivePath = Join-Path $ProjectRoot ($ArchivePrefix + $nextIndex + '.xlsx')
+
+    if (Test-Path -LiteralPath $archivePath) {
+        Remove-Item -LiteralPath $archivePath -Force
+    }
+
+    $workbook.SaveAs($archivePath)
+    Release-ComObject -ComObject $worksheet | Out-Null
+    $worksheet = $null
+    $workbook.Close($false)
+    Release-ComObject -ComObject $workbook | Out-Null
+    $workbook = $null
+
+    # Step C & D: fresh re-initialization
+    if (Test-Path -LiteralPath $MasterPath) {
+        Remove-Item -LiteralPath $MasterPath -Force
+    }
+
+    $workbook = $excel.Workbooks.Add()
+    $worksheet = $workbook.Worksheets.Item(1)
+    Initialize-FreshWorksheet -Worksheet $worksheet
+
+    # Step E: loop reset — restore overflow dates into Column C only
+    Restore-OverflowDatesToTimeline -Worksheet $worksheet -OverflowDates $OverflowDates
+
+    # Step F: final commit
+    $workbook.SaveAs($MasterPath)
+    $workbook.Save()
+}
+finally {
+    if ($null -ne $worksheet) {
+        Release-ComObject -ComObject $worksheet | Out-Null
+        $worksheet = $null
+    }
+    if ($null -ne $workbook) {
+        try { $workbook.Close($true) } catch { }
+        Release-ComObject -ComObject $workbook | Out-Null
+        $workbook = $null
+    }
+    if ($null -ne $excel) {
+        try { $excel.Quit() } catch { }
+        Release-ComObject -ComObject $excel | Out-Null
+        $excel = $null
+    }
+    [GC]::Collect()
+    [GC]::WaitForPendingFinalizers()
+}
