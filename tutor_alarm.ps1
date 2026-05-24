@@ -19,13 +19,95 @@ function Show-YesNoDialog {
         [string]$Title = 'Tutor Tracker'
     )
     Add-Type -AssemblyName PresentationFramework
-    $result = [System.Windows.MessageBox]::Show(
-        $Message,
-        $Title,
-        [System.Windows.MessageBoxButton]::YesNo,
-        [System.Windows.MessageBoxImage]::Question
-    )
-    return ($result -eq [System.Windows.MessageBoxResult]::Yes)
+    Add-Type -AssemblyName PresentationCore
+
+    $xaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="$Title"
+        WindowStartupLocation="Manual"
+        ResizeMode="NoResize"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Width="350"
+        Height="60"
+        Topmost="True">
+    <Border CornerRadius="10"
+            Background="#F9C74F">
+        <DockPanel LastChildFill="True"
+                   Margin="10 0 2 0">
+            <StackPanel DockPanel.Dock="Right"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center">
+                <Button Name="NoButton"
+                        Content="No"
+                        Width="45" Height="20"
+                        FontFamily="Segoe UI Semibold"
+                        FontSize="12"
+                        FontWeight="600"
+                        Foreground="#5C4000"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Cursor="Hand">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+                <Button Name="YesButton"
+                        Content="Yes"
+                        Width="45" Height="20"
+                        Margin="2 0 0 0"
+                        FontFamily="Segoe UI Semibold"
+                        FontSize="12"
+                        FontWeight="600"
+                        Foreground="#5C4000"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Cursor="Hand">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+            </StackPanel>
+            <TextBlock Text="$Message"
+                       HorizontalAlignment="Left"
+                       VerticalAlignment="Center"
+                       FontFamily="Segoe UI Semibold"
+                       FontSize="13"
+                       FontWeight="600"
+                       Foreground="#5C4000"
+                       TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+    </Border>
+</Window>
+"@
+
+    $reader = [System.Xml.XmlReader]::Create([System.IO.StringReader] $xaml)
+    $window = [System.Windows.Markup.XamlReader]::Load($reader)
+
+    $yesButton = $window.FindName('YesButton')
+    $noButton  = $window.FindName('NoButton')
+
+    $result = $false
+    $yesButton.Add_Click({ $result = $true;  $window.DialogResult = $true; $window.Close() })
+    $noButton.Add_Click( { $result = $false; $window.DialogResult = $false; $window.Close() })
+
+    $window.Show()
+    $window.Hide()
+
+    $workArea = [System.Windows.SystemParameters]::WorkArea
+    $window.Left = $workArea.Width  - $window.ActualWidth
+    $window.Top  = $workArea.Height - $window.ActualHeight - 60
+
+    $window.ShowDialog() | Out-Null
+    return $result
 }
 
 function Release-ComObject {
