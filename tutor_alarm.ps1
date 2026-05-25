@@ -9,6 +9,11 @@
 
 $ErrorActionPreference = 'Stop'
 
+if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
+    & powershell.exe -STA -NoProfile -WindowStyle Hidden -File "`"$PSCommandPath`""
+    exit
+}
+
 $ProjectRoot   = if ($PSScriptRoot) { $PSScriptRoot } else { 'C:\Tutor-Tracker' }
 $MasterPath    = Join-Path $ProjectRoot 'SalarySheet.xlsx'
 $ArchivePrefix = 'SalarySheet_Archive_Index_'
@@ -22,10 +27,11 @@ function Show-YesNoDialog {
         [string]$Message,
         [string]$Title = 'Tutor Tracker'
     )
-    Add-Type -AssemblyName PresentationFramework
-    Add-Type -AssemblyName PresentationCore
+    try {
+        Add-Type -AssemblyName PresentationFramework
+        Add-Type -AssemblyName PresentationCore
 
-    $xaml = @"
+        $xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="$Title"
@@ -93,24 +99,25 @@ function Show-YesNoDialog {
 </Window>
 "@
 
-    $reader = [System.Xml.XmlReader]::Create([System.IO.StringReader] $xaml)
-    $window = [System.Windows.Markup.XamlReader]::Load($reader)
+        $reader = [System.Xml.XmlReader]::Create([System.IO.StringReader] $xaml)
+        $window = [System.Windows.Markup.XamlReader]::Load($reader)
 
-    $yesButton = $window.FindName('YesButton')
-    $noButton  = $window.FindName('NoButton')
+        $yesButton = $window.FindName('YesButton')
+        $noButton  = $window.FindName('NoButton')
 
-    $yesButton.Add_Click({ $window.DialogResult = $true;  $window.Close() })
-    $noButton.Add_Click( { $window.DialogResult = $false; $window.Close() })
+        $yesButton.Add_Click({ $window.DialogResult = $true;  $window.Close() })
+        $noButton.Add_Click( { $window.DialogResult = $false; $window.Close() })
 
-    $window.Show()
-    $window.Hide()
+        $workArea = [System.Windows.SystemParameters]::WorkArea
+        $window.Left = $workArea.Width  - 350
+        $window.Top  = $workArea.Height - 60 - 60
 
-    $workArea = [System.Windows.SystemParameters]::WorkArea
-    $window.Left = $workArea.Width  - $window.ActualWidth
-    $window.Top  = $workArea.Height - $window.ActualHeight - 60
-
-    $window.ShowDialog() | Out-Null
-    return $window.DialogResult
+        $window.ShowDialog() | Out-Null
+        return $window.DialogResult
+    }
+    catch {
+        return $false
+    }
 }
 
 function Release-ComObject {
