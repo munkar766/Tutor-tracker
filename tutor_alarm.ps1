@@ -10,7 +10,7 @@
 $ErrorActionPreference = 'Stop'
 
 if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
-    & powershell.exe -STA -NoProfile -WindowStyle Hidden -File "`"$PSCommandPath`""
+    & powershell.exe -STA -NoProfile -File "$PSCommandPath"
     exit
 }
 
@@ -34,57 +34,31 @@ function Show-YesNoDialog {
         $xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="$Title"
-        WindowStartupLocation="Manual"
-        ResizeMode="NoResize"
-        WindowStyle="None"
-        AllowsTransparency="True"
-        Background="Transparent"
-        Width="350"
-        Height="60"
-        Topmost="True">
-    <Border CornerRadius="10"
-            Background="#F9C74F">
-        <DockPanel LastChildFill="True"
-                   Margin="10 0 2 0">
-            <StackPanel DockPanel.Dock="Right"
-                        Orientation="Horizontal"
-                        VerticalAlignment="Center">
-                <Button Name="NoButton"
-                        Content="No"
-                        Width="45" Height="20"
-                        FontFamily="Segoe UI Semibold"
-                        FontSize="12"
-                        FontWeight="600"
-                        Foreground="#5C4000"
-                        Background="Transparent"
-                        BorderThickness="0"
-                        Cursor="Hand">
-                    <Button.Template>
-                        <ControlTemplate TargetType="Button">
-                            <ContentPresenter HorizontalAlignment="Center"
-                                              VerticalAlignment="Center"/>
-                        </ControlTemplate>
-                    </Button.Template>
-                </Button>
-                <Button Name="YesButton"
-                        Content="Yes"
-                        Width="45" Height="20"
-                        Margin="2 0 0 0"
-                        FontFamily="Segoe UI Semibold"
-                        FontSize="12"
-                        FontWeight="600"
-                        Foreground="#5C4000"
-                        Background="Transparent"
-                        BorderThickness="0"
-                        Cursor="Hand">
-                    <Button.Template>
-                        <ControlTemplate TargetType="Button">
-                            <ContentPresenter HorizontalAlignment="Center"
-                                              VerticalAlignment="Center"/>
-                        </ControlTemplate>
-                    </Button.Template>
-                </Button>
+        Title="$Title" WindowStartupLocation="Manual" ResizeMode="NoResize"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Width="350" Height="60" Topmost="True">
+    <Window.Resources>
+        <Style x:Key="FlatBtn" TargetType="Button">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Border CornerRadius="16" Background="#F9C74F">
+        <DockPanel LastChildFill="True" Margin="10,0,2,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Name="NoButton"  Content="No"  Width="45" Height="20"
+                        Style="{StaticResource FlatBtn}"
+                        FontFamily="Segoe UI Semibold" FontSize="12" FontWeight="600"
+                        Foreground="#5C4000" Cursor="Hand"/>
+                <Button Name="YesButton" Content="Yes" Width="45" Height="20" Margin="2,0,0,0"
+                        Style="{StaticResource FlatBtn}"
+                        FontFamily="Segoe UI Semibold" FontSize="12" FontWeight="600"
+                        Foreground="#5C4000" Cursor="Hand"/>
             </StackPanel>
             <TextBlock Text="$Message"
                        HorizontalAlignment="Left"
@@ -116,7 +90,9 @@ function Show-YesNoDialog {
         return $window.DialogResult
     }
     catch {
-        return $false
+        Write-Warning "GUI dialog failed: $_"
+        $response = Read-Host "$Message (y/n)"
+        return ($response -eq 'y' -or $response -eq 'yes')
     }
 }
 
@@ -133,11 +109,9 @@ function Release-ComObject {
 
 function Get-NextArchiveIndex {
     $maxIndex = 0
-    $files = Get-ChildItem -Path $ProjectRoot -Filter ($ArchivePrefix + '*.xlsx') -ErrorAction SilentlyContinue
-    foreach ($file in $files) {
+    foreach ($file in Get-ChildItem -Path $ProjectRoot -Filter "${ArchivePrefix}*.xlsx" -ErrorAction SilentlyContinue) {
         if ($file.Name -match [regex]::Escape($ArchivePrefix) + '(\d+)\.xlsx$') {
-            $idx = [int]$Matches[1]
-            if ($idx -gt $maxIndex) { $maxIndex = $idx }
+            $maxIndex = [Math]::Max($maxIndex, [int]$Matches[1])
         }
     }
     return $maxIndex + 1
@@ -183,28 +157,10 @@ function Initialize-FreshWorksheet {
     $Worksheet.Cells.Item(1, 5).Value2 = 'Total Overdue:'
 
     $Worksheet.Range('D2').Formula = '=COUNTA(B:B)-1'
-}
-
-function Set-FormulaCells {
-    param($Worksheet)
-    $Worksheet.Range('D2').Formula = '=COUNTA(B:B)-1'
 
     $e2 = $Worksheet.Range('E2')
-    $hasOverflow = $false
-    $row = 2
-    while ($true) {
-        $val = $Worksheet.Cells.Item($row, 3).Text
-        if ([string]::IsNullOrWhiteSpace($val)) { break }
-        $hasOverflow = $true
-        $row++
-    }
-
-    if ($hasOverflow) {
-        $e2.Formula = '=COUNTA(C:C)-1'
-        $e2.Interior.ColorIndex = 3
-    } else {
-        $e2.Clear()
-    }
+    $e2.Formula = '=COUNTA(C:C)-1'
+    $e2.Interior.ColorIndex = 3
 }
 
 function Get-OverflowDates {
@@ -268,7 +224,6 @@ try {
     }
 
     $worksheet = $workbook.Worksheets.Item(1)
-    Set-FormulaCells -Worksheet $worksheet
     $targetRow = Get-FirstEmptyRowInColumn -Worksheet $worksheet -ColumnNumber 2 -StartRow 2
 
     $worksheet.Cells.Item($targetRow, 1).Value2 = 'Yes'
@@ -278,12 +233,7 @@ try {
 
     if ($sessionCount -gt 12) {
         $worksheet.Cells.Item($targetRow, 3).Value2 = $today
-        $e2 = $worksheet.Range('E2')
-        $e2.Formula = '=COUNTA(C:C)-1'
-        $e2.Interior.ColorIndex = 3
     }
-
-    $sessionCount = Get-NumericCellValue -Worksheet $worksheet -Address 'D2'
 
     if ($sessionCount -lt 12) {
         $workbook.Save()
@@ -311,16 +261,30 @@ try {
     }
 
     $workbook.SaveAs($archivePath)
-    Release-ComObject -ComObject $worksheet | Out-Null
+    Release-ComObject -ComObject $worksheet
     $worksheet = $null
     $workbook.Close($false)
-    Release-ComObject -ComObject $workbook | Out-Null
+    Release-ComObject -ComObject $workbook
     $workbook = $null
 
+    try { $excel.Quit() } catch { }
+    Release-ComObject -ComObject $excel
+    $excel = $null
+    [GC]::Collect()
+    [GC]::WaitForPendingFinalizers()
+
     # Step C & D: fresh re-initialization
-    if (Test-Path -LiteralPath $MasterPath) {
-        Remove-Item -LiteralPath $MasterPath -Force
+    $retries = 5
+    while ((Test-Path -LiteralPath $MasterPath) -and $retries-- -gt 0) {
+        try { Remove-Item -LiteralPath $MasterPath -Force; break }
+        catch { Start-Sleep -Milliseconds 200 }
     }
+
+    # New Excel instance for fresh workbook
+    $excel = New-Object -ComObject Excel.Application
+    $excel.Visible = $false
+    $excel.DisplayAlerts = $false
+    $excel.ScreenUpdating = $false
 
     $workbook = $excel.Workbooks.Add()
     $worksheet = $workbook.Worksheets.Item(1)
@@ -331,7 +295,10 @@ try {
 
     # Step F: final commit
     $workbook.SaveAs($MasterPath)
-    $workbook.Save()
+}
+catch {
+    Write-Warning "Tutor Tracker error: $_"
+    [System.Windows.MessageBox]::Show("An error occurred: $_", "Tutor Tracker")
 }
 
 # ---------------------------------------------------------------
@@ -340,17 +307,17 @@ try {
 
 finally {
     if ($null -ne $worksheet) {
-        Release-ComObject -ComObject $worksheet | Out-Null
+        Release-ComObject -ComObject $worksheet
         $worksheet = $null
     }
     if ($null -ne $workbook) {
         try { $workbook.Close($true) } catch { }
-        Release-ComObject -ComObject $workbook | Out-Null
+        Release-ComObject -ComObject $workbook
         $workbook = $null
     }
     if ($null -ne $excel) {
         try { $excel.Quit() } catch { }
-        Release-ComObject -ComObject $excel | Out-Null
+        Release-ComObject -ComObject $excel
         $excel = $null
     }
     [GC]::Collect()
