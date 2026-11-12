@@ -40,7 +40,7 @@ The layout relies on static tracking columns to avoid dynamic row shifts:
 
 3. **Payroll Clearance & The State-Preserving Rollover Loop:**
    - Check the value of static cell **D2**. If **D2 >= 12**:
-     - Prompt the user with a GUI Box: `"12 or more sessions reached! Has the tutor been paid for this cycle?"` [Yes] / [No].
+     - Prompt the user with a GUI Box: `"Did you pay the tutor?"` [Yes] / [No].
      - **If NO (Defer State):** Save the workbook modifications, keep the red overdue indicators on Cell E2 intact, close Excel safely, and exit.
      - **If YES (Execution of Rollover Cycle):**
        
