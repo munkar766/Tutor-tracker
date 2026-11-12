@@ -169,9 +169,14 @@ function Get-OverflowDates {
     $dates = [System.Collections.Generic.List[string]]::new()
     $usedRows = $Worksheet.UsedRange.Rows.Count
     for ($row = 2; $row -le $usedRows; $row++) {
-        $text = $Worksheet.Cells.Item($row, 3).Text
-        if (-not [string]::IsNullOrWhiteSpace($text)) {
-            $dates.Add($text.Trim())
+        # Read the underlying value (not .Text) so a narrow column showing '########' can't corrupt the date
+        $raw = $Worksheet.Cells.Item($row, 3).Value2
+        if ($null -eq $raw) { continue }
+        if ($raw -is [double]) {
+            $dates.Add([DateTime]::FromOADate($raw).ToString('MM/dd/yyyy', [System.Globalization.CultureInfo]::InvariantCulture))
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace([string]$raw)) {
+            $dates.Add(([string]$raw).Trim())
         }
     }
     return $dates.ToArray()
@@ -240,7 +245,7 @@ try {
         exit 0
     }
 
-    $paid = Show-YesNoDialog -Message '12 or more sessions reached! Has the tutor been paid for this cycle?'
+    $paid = Show-YesNoDialog -Message 'Did you pay the tutor?'
 
     if (-not $paid) {
         $workbook.Save()
