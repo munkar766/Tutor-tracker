@@ -4,7 +4,7 @@
 import openpyxl
 from openpyxl.styles import PatternFill
 import os, re, shutil
-from datetime import datetime
+from datetime import datetime, date
 from pathlib import Path
 
 WORK_DIR = Path('/tmp/tutor_sim')
@@ -57,7 +57,13 @@ def overflow_dates(ws):
     dates = []
     for r in range(2, ws.max_row + 2):
         v = ws[f'C{r}'].value
-        if v is not None:
+        if v is None:
+            continue
+        # Mirror tutor_alarm.ps1: use the stored value, never the displayed text
+        # (a narrow column displays '########'), formatted as MM/dd/yyyy.
+        if isinstance(v, (datetime, date)):
+            dates.append(v.strftime('%m/%d/%Y'))
+        elif str(v).strip():
             dates.append(str(v).strip())
     return dates
 
@@ -245,6 +251,19 @@ def phase6_perfect_reset():
     eq(count_col(ws2, 'B'), 0, 'Session count = 0 after perfect reset')
     save(wb2); wb2.close()
 
+def phase7_real_date_values():
+    print('\n═══ Phase 7: Overflow dates stored as real dates (no ######## text) ═══')
+    wb = openpyxl.Workbook(); ws = wb.active; init_fresh(ws)
+    for i, d in enumerate([datetime(2026, 6, 14), datetime(2026, 6, 15), datetime(2026, 11, 12)]):
+        ws[f'C{14 + i}'] = d
+    od = overflow_dates(ws)
+    eq(od, ['06/14/2026', '06/15/2026', '11/12/2026'], 'Captured as MM/dd/yyyy strings')
+    ok(all('#' not in d for d in od), 'No ######## placeholders')
+    ws2 = openpyxl.Workbook().active; init_fresh(ws2); restore(ws2, od)
+    eq(count_col(ws2, 'B'), 3, 'All 3 dates restored to Column B')
+    eq(count_col(ws2, 'C'), 0, 'Column C blank after restore')
+    wb.close()
+
 # ─── main ───────────────────────────────────────────────────────────
 
 def main():
@@ -259,6 +278,7 @@ def main():
     phase4_session_13_overflow_and_rollover()
     phase5_second_rollover()
     phase6_perfect_reset()
+    phase7_real_date_values()
 
     print(f'\n{"═"*50}')
     print(f'RESULTS:  {passed} passed  |  {failed} failed')
